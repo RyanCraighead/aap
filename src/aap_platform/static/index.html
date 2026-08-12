@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b12">
+  <title>AAP · Agentic Application Platform</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">A</div>
+        <div><strong>AAP</strong><span>Application intelligence plane</span></div>
+      </div>
+      <nav id="nav" class="nav">
+        <button class="nav-item active" data-view="overview"><span>◫</span>Overview</button>
+        <button class="nav-item" data-view="applications"><span>▦</span>Applications</button>
+        <button class="nav-item" data-view="swarm"><span>⌘</span>Agent swarm</button>
+        <button class="nav-item" data-view="workflows"><span>⌁</span>Workflows</button>
+        <button class="nav-item" data-view="forge"><span>◇</span>Adapter Forge</button>
+        <button class="nav-item" data-view="grants"><span>◆</span>Authority grants</button>
+        <button class="nav-item" data-view="plugins"><span>⬡</span>Plugins</button>
+        <button class="nav-item" data-view="audit"><span>≡</span>Audit ledger</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="trust-dot"></div>
+        <div><strong>Local trust boundary</strong><span id="identity-short">loading identity…</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">CONTROL PLANE</p>
+          <h1 id="page-title">Overview</h1>
+        </div>
+        <div class="top-status">
+          <span id="a2a-pill" class="pill neutral">A2A checking</span>
+          <span id="model-pill" class="pill">Model pool</span>
+          <button class="icon-button" id="refresh-button" title="Refresh current view">↻</button>
+        </div>
+      </header>
+
+      <section class="view active" id="view-overview">
+        <div class="hero-panel">
+          <div>
+            <p class="eyebrow accent">APP SWARM ONLINE</p>
+            <h2>Project a scoped agent onto any application you choose.</h2>
+            <p>AAP discovers the safest integration surface, wraps the app in an A2A agent façade, and routes every side effect through a signed capability grant.</p>
+            <div class="hero-actions">
+              <button class="primary" data-goto="applications">Attach an application</button>
+              <button class="secondary" id="hero-create-swarm">Create Virtual Swarm</button>
+            </div>
+          </div>
+          <div class="architecture-mini" aria-label="AAP architecture">
+            <div class="arch-node bright">Human authority</div>
+            <div class="arch-line"></div>
+            <div class="arch-row"><div class="arch-node">Virtual agents</div><div class="arch-node">A2A gateway</div></div>
+            <div class="arch-line"></div>
+            <div class="arch-row"><div class="arch-node">Adapters</div><div class="arch-node">MCP / Plugins</div></div>
+            <div class="arch-line"></div>
+            <div class="arch-node wide">Existing applications</div>
+          </div>
+        </div>
+        <div id="metrics" class="metric-grid"></div>
+        <div class="two-column">
+          <article class="panel">
+            <div class="panel-head"><div><p class="eyebrow">LIVE TOPOLOGY</p><h3>Projected applications</h3></div><button class="text-button" data-goto="applications">Manage</button></div>
+            <div id="overview-bindings" class="empty-state">No applications attached yet.</div>
+          </article>
+          <article class="panel">
+            <div class="panel-head"><div><p class="eyebrow">RECENT AUTHORITY</p><h3>Audit activity</h3></div><button class="text-button" data-goto="audit">Open ledger</button></div>
+            <div id="overview-audit" class="timeline"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="view" id="view-applications">
+        <div class="section-toolbar">
+          <div><p class="eyebrow">EXPLICIT SELECTION ONLY</p><h2>Running applications</h2><p>Discovery is read-only. AAP attaches only after you select a process.</p></div>
+          <div class="search-row"><input id="process-search" placeholder="Search processes"><button class="secondary" id="process-refresh">Scan</button></div>
+        </div>
+        <div class="panel table-panel"><div id="process-table" class="data-table"></div></div>
+        <div class="section-title"><div><p class="eyebrow">APP PROJECTIONS</p><h2>Attached applications</h2></div></div>
+        <div id="binding-grid" class="card-grid"></div>
+      </section>
+
+      <section class="view" id="view-swarm">
+        <div class="section-toolbar">
+          <div><p class="eyebrow">LOGICAL AGENTS</p><h2>Virtual Swarm</h2><p>Separate prompts, contexts, mailboxes, and permissions—even when every role time-slices one local model.</p></div>
+          <button class="primary" id="create-swarm-button">Create four-role swarm</button>
+        </div>
+        <div id="agent-grid" class="card-grid"></div>
+      </section>
+
+      <section class="view" id="view-workflows">
+        <div class="section-toolbar"><div><p class="eyebrow">ORCHESTRATION ENGINE</p><h2>Workflow DAGs</h2><p>Dependencies, isolated role turns, parallel-ready nodes, human gates, and grant-bound app actions.</p></div></div>
+        <div id="workflow-list" class="workflow-list"></div>
+        <div id="last-run" class="panel hidden"></div>
+      </section>
+
+      <section class="view" id="view-forge">
+        <div class="section-toolbar"><div><p class="eyebrow">LEAST-INVASIVE FIRST</p><h2>Adapter Forge</h2><p>Probe official APIs, native plugins, MCP, UI Automation, framework markers, and optional static PE metadata before considering instrumentation.</p></div></div>
+        <div class="panel forge-form">
+          <label>Process ID<input id="forge-pid" type="number" min="1" placeholder="Select a process from Applications"></label>
+          <label class="checkbox"><input id="forge-static" type="checkbox"> Include static PE import/export inspection</label>
+          <label class="checkbox"><input id="forge-uia" type="checkbox" checked> Rank Windows UI Automation</label>
+          <button class="primary" id="forge-run">Analyze selected process</button>
+        </div>
+        <div id="forge-report"></div>
+      </section>
+
+      <section class="view" id="view-grants">
+        <div class="section-toolbar"><div><p class="eyebrow">SIGNED USER AUTHORITY</p><h2>Capability grants</h2><p>Every action is constrained by subject, audience, capability, parameters, expiry, and invocation count.</p></div></div>
+        <div id="grant-list" class="grant-list"></div>
+      </section>
+
+      <section class="view" id="view-plugins">
+        <div class="section-toolbar"><div><p class="eyebrow">AGENT PLUGINS 1.0</p><h2>Integration packages</h2><p>Portable skills and MCP servers plus AAP’s <code>com.ryancraighead.aap</code> adapter extension.</p></div><button class="primary" id="plugin-scan">Rescan plugins</button></div>
+        <div id="plugin-grid" class="card-grid"></div>
+      </section>
+
+      <section class="view" id="view-audit">
+        <div class="section-toolbar"><div><p class="eyebrow">TAMPER-EVIDENT</p><h2>Audit ledger</h2><p>Signed, hash-chained records for attachment, grants, adapter calls, plugins, and workflows.</p></div><button class="secondary" id="verify-audit">Verify chain</button></div>
+        <div id="audit-verification"></div>
+        <div class="panel table-panel"><div id="audit-table" class="data-table"></div></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="skill-dialog" class="dialog wide-dialog">
+    <form method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">AGENT SKILL</p><h3 id="skill-dialog-title">Skill instructions</h3></div><button value="cancel" class="close-button">×</button></div>
+      <p id="skill-dialog-description" class="dialog-note"></p>
+      <pre id="skill-dialog-body" class="json-block skill-instructions"></pre>
+      <div class="dialog-actions"><button value="cancel" class="secondary">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="swarm-dialog" class="dialog">
+    <form method="dialog" id="swarm-form">
+      <div class="dialog-head"><div><p class="eyebrow">VIRTUAL SWARM</p><h3>Create isolated logical roles</h3></div><button value="cancel" class="close-button">×</button></div>
+      <label>Swarm name<input id="swarm-name" value="Local App Swarm" required></label>
+      <label>Model profile<select id="swarm-model"></select></label>
+      <label>Optional app binding<select id="swarm-binding"><option value="">No specific application</option></select></label>
+      <p class="dialog-note">Planner → Application Analyst → Executor → Verifier. Each gets a separate system prompt and context; the physical model can be shared.</p>
+      <div class="dialog-actions"><button value="cancel" class="secondary">Cancel</button><button type="submit" class="primary">Create swarm</button></div>
+    </form>
+  </dialog>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

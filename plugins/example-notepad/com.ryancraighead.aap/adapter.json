@@ -1,0 +1,39 @@
+{
+  "schema_version": "aap.adapter/1.0",
+  "id": "com.ryancraighead.aap.example-notepad.adapter",
+  "name": "Example Notepad Read-Only Adapter",
+  "version": "0.1.0",
+  "description": "Projects a safe process-inspection capability onto Windows Notepad.",
+  "target": {
+    "executable_names": ["notepad.exe"],
+    "publishers": ["Microsoft Corporation"],
+    "frameworks": [],
+    "executable_hashes": []
+  },
+  "methods": ["official_api"],
+  "capabilities": [
+    {
+      "id": "example.notepad.inspect",
+      "name": "Inspect Notepad process",
+      "description": "Read bounded process status and resource metadata for the attached Notepad instance.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "risk": "read",
+      "requires_grant": true,
+      "operation": "generic.inspect",
+      "verification": {
+        "kind": "process_alive",
+        "config": {}
+      },
+      "examples": ["Check whether this Notepad instance is still available"]
+    }
+  ],
+  "signed": false,
+  "enabled": true,
+  "metadata": {
+    "example": true,
+    "attach_mode": "out_of_process"
+  }
+}

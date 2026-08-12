@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "aap-example-notepad",
+  "version": "0.1.0",
+  "description": "A deliberately read-only example showing Agent Skills plus an AAP adapter extension.",
+  "author": {
+    "name": "Ryan Craighead"
+  },
+  "license": "MIT",
+  "keywords": ["aap", "notepad", "application-agent"],
+  "extensions": {
+    "com.ryancraighead.aap": {
+      "adapter": "com.ryancraighead.aap/adapter.json"
+    }
+  }
+}

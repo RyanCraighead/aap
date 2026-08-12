@@ -1,0 +1,86 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aap-platform"
+version = "0.3.0"
+description = "AAP — a local-first platform that projects safe, A2A-compliant agents onto existing applications."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Ryan Craighead" }]
+keywords = ["agents", "a2a", "mcp", "automation", "orchestration", "windows"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: Microsoft :: Windows",
+]
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "pydantic>=2.9,<3",
+  "psutil>=6,<8",
+  "cryptography>=43,<47",
+  "httpx>=0.27,<1",
+  "jsonschema>=4.23,<5",
+  "PyYAML>=6.0.2,<7",
+  "a2a-sdk[http-server]>=1.0,<2",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.28.1,<2"]
+windows = [
+  "pywinauto>=0.6.9,<1",
+  "pefile>=2024.8.26",
+]
+dev = [
+  "pytest>=8.3,<10",
+  "pytest-asyncio>=0.24,<1",
+  "ruff>=0.9,<1",
+  "mypy>=1.14,<2",
+  "build>=1.2,<2",
+]
+all = [
+  "mcp>=1.28.1,<2",
+  "pywinauto>=0.6.9,<1",
+  "pefile>=2024.8.26",
+]
+
+[project.scripts]
+aap = "aap_platform.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/RyanCraighead/aap"
+Repository = "https://github.com/RyanCraighead/aap"
+Issues = "https://github.com/RyanCraighead/aap/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aap_platform"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/aap_platform/static" = "aap_platform/static"
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_configs = true
+check_untyped_defs = true
+no_implicit_optional = true
