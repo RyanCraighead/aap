@@ -12,6 +12,14 @@ Each app shares a list of things it can do, so other apps and AI assistants know
 
 ![AAP tool explorer showing the live JSON response from get_app_info](docs/console.png)
 
+## How AAP works
+
+This repository is the Python and FastAPI reference implementation of **AAP 2.0**. Each app publishes a JSON manifest at `/.well-known/agent.json`. It lists the app’s tools, the inputs each tool accepts and whether it requires approval.
+
+A connected app requests a tool by name and supplies the inputs. The receiving app checks its permission rules before running the tool. If the request needs review, you can see who sent it and check the exact inputs before deciding.
+
+The browser console uses the same HTTP API as connected apps. FastAPI serves the interface directly, so you can run tools and review requests without a separate frontend build.
+
 ## Run locally
 
 Use Python 3.11 or newer. From the repository root, create a virtual environment with `python -m venv .venv`. Activate it with `.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux.
@@ -87,6 +95,54 @@ The [HTTP reference](docs/protocol.md) covers the handshake, request lifecycle, 
 | [Sidecar](app/sidecar.py) | Inspect projects, load configuration and execute CLI, HTTP and filesystem operations |
 | [Console](static/) | Render the manifest as an interactive tool explorer using HTML, CSS and JavaScript |
 
+<details>
+<summary>Explore the protocol and add a Python tool</summary>
+
+### How apps coordinate
+
+- **Discovery and introductions.** With discovery enabled, apps announce themselves over UDP. Choose an app in **Discovery** to connect. An orchestrator can also introduce two apps through `/agent/introduce-peers`. An app that records another as its `orchestrator` appears as a `child` to that app. These roles describe the connection. Each app still controls its own permissions.
+- **Shared memory.** Connected apps can share a value through `/agent/memory`, such as the name of the current project. They can set an expiry time in seconds. Sharing a value does not run a tool.
+- **Chat.** When a model is configured, you can describe a task in your own words. The agent can use shared context to choose a tool. Tool calls from chat follow the same approval rules as direct calls.
+
+### Add a tool
+
+Add this function to [`app/agent_tools.py`](app/agent_tools.py) and restart the server. The `@tool` decorator registers it with the agent, and the browser builds the input form from the manifest.
+
+```python
+@tool(
+    name="count_words",
+    description="Count the words in a note.",
+    parameters={
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+    },
+    examples=["How many words are in this note?"],
+)
+def count_words(text):
+    return {"words": len(text.split())}
+```
+
+Choose `count_words` in **Tools** and enter `Call Sam on Friday`. The result is `{"words": 4}`. The corresponding entry in the JSON manifest includes these fields.
+
+```json
+{
+  "name": "count_words",
+  "description": "Count the words in a note.",
+  "parameters": {
+    "type": "object",
+    "properties": {"text": {"type": "string"}},
+    "required": ["text"]
+  },
+  "examples": ["How many words are in this note?"],
+  "requires_approval": false
+}
+```
+
+To customize the native agent’s identity, set `AAP_APP_NAME`, `AAP_APP_DESC` and `AAP_APP_ICON` in the server environment. The defaults and tags live in [`app/runtime.py`](app/runtime.py).
+
+</details>
+
 ### Optional settings
 
 | Environment variable | Purpose |
@@ -114,3 +170,7 @@ python -m ruff format --check .
 ```
 
 The [test suite](tests/) exercises the API, permission rules, peer handshakes, memory expiry, repository inspection and adapter behavior. External chat and HTTP calls are mocked. [GitHub Actions](.github/workflows/checks.yml) runs the suite on Python 3.11 and 3.13 and checks the console JavaScript with Node.js.
+
+## License
+
+MIT
