@@ -2,9 +2,13 @@
 
 [![Checks](https://github.com/RyanCraighead/aap/actions/workflows/checks.yml/badge.svg)](https://github.com/RyanCraighead/aap/actions/workflows/checks.yml)
 
-AAP is a Python reference implementation of a protocol for connecting apps through **discoverable tools and explicit approvals**. An app publishes its capabilities as JSON. Another app can request a tool by name, and the receiving runtime decides whether to run it or wait for a person to review the parameters.
+**AAP lets one app ask another to complete a task. You choose what happens automatically and what needs your approval.**
 
-The browser console uses the same HTTP API as a peer. You can run tools, connect two agents and review requests **without an AI account or a frontend build**.
+Imagine you write “Call Sam on Friday” in your meeting notes. If your notes app and task manager both support AAP, the notes app could ask the task manager to add a reminder. You could approve or decline the reminder without retyping it.
+
+Each app shares a list of things it can do, so other apps and AI assistants know what they can ask for.
+
+**Try it yourself.** In the local demo, you can connect two copies of AAP, send a request from one to the other, and approve or deny it in your browser. No AI account is needed.
 
 ![AAP tool explorer showing the live JSON response from get_app_info](docs/console.png)
 
