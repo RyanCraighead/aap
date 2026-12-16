@@ -1,47 +1,54 @@
-"""
-Agent Brain — AAP v2.0
+"""In-memory AAP runtime. Each server process represents one agent."""
 
-Handles natural language chat, tool execution, peer introductions,
-hierarchical relationships, permission-gated action requests,
-shared memory, and local network discovery.
-
-Customize APP_NAME, APP_DESCRIPTION, and LLM settings below.
-"""
-
-import os
 import json
-import uuid
-import time
+import logging
+import os
 import re
-import threading
 import socket
-import requests
-from datetime import datetime
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
 
-from .agent_tools import TOOLS, execute_tool, get_tool_definitions
+import requests
+
+from . import runtime
 from .agent_protocol import (
-    AgentManifest, AgentCapability, AgentChatRequest, AgentChatResponse,
-    AgentStatus, PeerAgent, IntroductionRequest, IntroductionResponse,
-    ActionRequest, ActionResponse, RequestStatus, PermissionLevel,
-    PermissionRule, RelationshipType, MemoryEntry, MemoryUpdateRequest,
+    ActionRequest,
+    ActionResponse,
+    AgentCapability,
+    AgentChatRequest,
+    AgentChatResponse,
+    AgentManifest,
+    AgentStatus,
     DiscoveryAnnouncement,
+    IntroductionRequest,
+    IntroductionResponse,
+    MemoryEntry,
+    MemoryUpdateRequest,
+    PeerAgent,
+    PermissionLevel,
+    PermissionRule,
+    RelationshipType,
+    RequestStatus,
 )
+from .agent_tools import execute_tool, get_tool_definitions
+from .runtime import AGENT_ID, mirror_relationship, runtime_identity
 
 # ============ CONFIG ============
-APP_NAME = os.environ.get("AAP_APP_NAME", "My Agentic App")
-APP_DESCRIPTION = os.environ.get("AAP_APP_DESC", "An agentic application built with AAP v2.0.")
-APP_ICON = os.environ.get("AAP_APP_ICON", "🤖")
-APP_TAGS = ["agentic", "template"]
+DISCOVERY_ENABLED = os.getenv("AAP_DISCOVERY") == "1"
 
-LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "cerebras")
-LLM_MODEL = os.environ.get("LLM_MODEL", "zai-glm-4.7")
-CEREBRAS_API_KEY = os.environ.get("CEREBRAS_API_KEY", "")
+CHAT_ENDPOINTS = {
+    "cerebras": "https://api.cerebras.ai/v1/chat/completions",
+    "openai": "https://api.openai.com/v1/chat/completions",
+}
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "cerebras").lower()
+LLM_MODEL = os.getenv("LLM_MODEL")
+LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv(f"{LLM_PROVIDER.upper()}_API_KEY")
 
 # ============ STATE ============
-AGENT_ID = os.environ.get("AAP_AGENT_ID", f"agentic-app-{uuid.uuid4().hex[:8]}")
 START_TIME = time.time()
 CONVERSATIONS: dict[str, list[dict]] = {}
-PEERS: dict[str, PeerAgent] = {}
 PENDING_REQUESTS: dict[str, ActionRequest] = {}
 SHARED_MEMORY: dict[str, MemoryEntry] = {}
 PERMISSION_RULES: dict[str, PermissionRule] = {}
@@ -51,273 +58,288 @@ DISCOVERED_AGENTS: dict[str, DiscoveryAnnouncement] = {}
 DISCOVERY_PORT = int(os.environ.get("AAP_DISCOVERY_PORT", "9700"))
 
 
-def _get_llm_client():
-    api_key = CEREBRAS_API_KEY
-    if not api_key:
-        raise ValueError("CEREBRAS_API_KEY not set.")
-    if LLM_PROVIDER == "cerebras":
-        from cerebras.cloud.sdk import Cerebras
-        return Cerebras(api_key=api_key)
-    elif LLM_PROVIDER == "openai":
-        from openai import OpenAI
-        return OpenAI(api_key=api_key)
-    raise ValueError(f"Unknown LLM provider: {LLM_PROVIDER}")
-
-
-def _llm_chat(client, messages, max_tokens=4096, temperature=1, top_p=0.95):
-    resp = client.chat.completions.create(
-        messages=messages, model=LLM_MODEL,
-        max_completion_tokens=max_tokens, temperature=temperature,
-        top_p=top_p, clear_thinking=False,
-    )
-    return resp.choices[0].message.content
+def _llm_chat(messages: list[dict]) -> str:
+    if LLM_PROVIDER not in CHAT_ENDPOINTS or not (LLM_API_KEY and LLM_MODEL):
+        raise ValueError("Set LLM_PROVIDER, LLM_MODEL and a matching provider key to enable chat.")
+    try:
+        response = requests.post(
+            CHAT_ENDPOINTS[LLM_PROVIDER],
+            headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+            json={"model": LLM_MODEL, "messages": messages},
+            timeout=60,
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Empty message")
+        return content
+    except (requests.RequestException, KeyError, IndexError, ValueError, TypeError) as exc:
+        raise RuntimeError("Chat provider failed. Check your connection, model and key.") from exc
 
 
 # ============ MANIFEST ============
 
+
 def get_manifest(base_url: str) -> AgentManifest:
+    identity = runtime_identity()
     tool_defs = get_tool_definitions()
     capabilities = [
-        AgentCapability(name=t["name"], description=t["description"],
-                        parameters=t["parameters"], examples=t["examples"])
+        AgentCapability(
+            name=t["name"],
+            description=t["description"],
+            parameters=t["parameters"],
+            examples=t["examples"],
+            requires_approval=t.get("requires_approval", False),
+        )
         for t in tool_defs
     ]
     return AgentManifest(
-        name=APP_NAME, agent_id=AGENT_ID, description=APP_DESCRIPTION,
-        base_url=base_url, capabilities=capabilities, tags=APP_TAGS, icon=APP_ICON,
+        name=identity["name"],
+        agent_id=AGENT_ID,
+        description=identity["description"],
+        base_url=base_url,
+        capabilities=capabilities,
+        tags=identity["tags"],
+        icon=identity["icon"],
     )
 
 
 # ============ INTRODUCTION SYSTEM ============
 
+
 def handle_introduction(req: IntroductionRequest) -> IntroductionResponse:
-    """
-    Another agent is introducing itself. We accept and store the relationship.
-    If introduced by an orchestrator, we trust the orchestrator's relationship assignment.
-    """
+    """Record the incoming peer. A new connection always starts with manual review."""
+    if req.from_agent_id == AGENT_ID:
+        raise ValueError("An agent cannot connect to itself.")
+    identity = runtime_identity()
     relationship = req.proposed_relationship
-
-    # If an orchestrator introduces us, and we already know that orchestrator, trust it
-    if req.introduced_by and req.introduced_by in PEERS:
-        orchestrator = PEERS[req.introduced_by]
-        if orchestrator.relationship == RelationshipType.ORCHESTRATOR:
-            # Orchestrator-introduced peers get the relationship the orchestrator says
-            relationship = req.proposed_relationship
-
     peer = PeerAgent(
         agent_id=req.from_agent_id,
         name=req.from_name,
-        base_url=req.from_base_url,
+        base_url=str(req.from_base_url).rstrip("/"),
         description=req.from_description,
         capabilities=req.from_capabilities,
         icon=req.from_icon,
         relationship=relationship,
         introduced_by=req.introduced_by,
         permission=PermissionLevel.ASK_ALWAYS,
-        last_seen=datetime.now().isoformat(),
+        last_seen=datetime.now(timezone.utc).isoformat(),
     )
-    PEERS[peer.agent_id] = peer
+    runtime.PEERS[peer.agent_id] = peer
 
-    # If this is an orchestrator introducing itself, accept orchestration
-    if relationship == RelationshipType.ORCHESTRATOR:
-        # Orchestrators get elevated default permissions
-        PERMISSION_RULES[peer.agent_id] = PermissionRule(
-            peer_agent_id=peer.agent_id,
-            level=PermissionLevel.ASK_ALWAYS,  # Still ask by default, user can upgrade
-            set_by="system",
-        )
-
+    PERMISSION_RULES.pop(peer.agent_id, None)
     my_caps = [t["name"] for t in get_tool_definitions()]
 
     return IntroductionResponse(
         accepted=True,
         agent_id=AGENT_ID,
-        name=APP_NAME,
-        relationship=_mirror_relationship(relationship),
-        message=f"Hello from {APP_NAME}! I'm now aware of you.",
+        name=identity["name"],
+        relationship=mirror_relationship(relationship),
+        message=f"Hello from {identity['name']}! I'm now aware of you.",
         capabilities=my_caps,
     )
 
 
-def introduce_to(base_url: str, relationship: RelationshipType = RelationshipType.PEER,
-                  introduced_by: str = None) -> PeerAgent:
+def introduce_to(
+    base_url: str,
+    relationship: RelationshipType = RelationshipType.PEER,
+    *,
+    local_url: str,
+    introduced_by: str | None = None,
+) -> PeerAgent:
     """Introduce ourselves to another agent."""
+    identity = runtime_identity()
     my_caps = [t["name"] for t in get_tool_definitions()]
 
     intro = IntroductionRequest(
         from_agent_id=AGENT_ID,
-        from_name=APP_NAME,
-        from_base_url="",  # Will be set by the caller with actual base_url
-        from_description=APP_DESCRIPTION,
-        from_icon=APP_ICON,
+        from_name=identity["name"],
+        from_base_url=local_url,
+        from_description=identity["description"],
+        from_icon=identity["icon"],
         from_capabilities=my_caps,
-        proposed_relationship=relationship,
+        proposed_relationship=mirror_relationship(relationship),
         introduced_by=introduced_by,
-        message=f"Hi, I'm {APP_NAME}. Let's connect!",
+        message=f"Hi, I'm {identity['name']}. Let's connect!",
     )
 
     try:
         resp = requests.post(
             base_url.rstrip("/") + "/agent/introduce",
-            json=intro.model_dump(), timeout=10,
+            json=intro.model_dump(mode="json"),
+            timeout=10,
         )
         resp.raise_for_status()
-        data = resp.json()
-
+        data = IntroductionResponse.model_validate(resp.json())
+        if not data.accepted or data.agent_id == AGENT_ID:
+            raise ValueError("Introduction declined or points to this agent.")
         peer = PeerAgent(
-            agent_id=data.get("agent_id", "unknown"),
-            name=data.get("name", "Unknown"),
-            base_url=base_url,
+            agent_id=data.agent_id,
+            name=data.name,
+            base_url=base_url.rstrip("/"),
             description="",
-            capabilities=data.get("capabilities", []),
-            relationship=RelationshipType(data.get("relationship", "peer")),
+            capabilities=data.capabilities,
+            relationship=data.relationship,
             introduced_by=introduced_by,
             permission=PermissionLevel.ASK_ALWAYS,
-            last_seen=datetime.now().isoformat(),
+            last_seen=datetime.now(timezone.utc).isoformat(),
         )
-        PEERS[peer.agent_id] = peer
+        runtime.PEERS[peer.agent_id] = peer
+        PERMISSION_RULES.pop(peer.agent_id, None)
         return peer
-    except Exception as e:
-        raise ValueError(f"Introduction failed: {e}")
+    except (requests.RequestException, ValueError) as exc:
+        raise ValueError("Introduction failed. Check the peer URL and AAP version.") from exc
 
 
-def introduce_peers(peer_a_url: str, peer_b_url: str, relationship: RelationshipType = RelationshipType.PEER):
+def introduce_peers(
+    peer_a_url: str, peer_b_url: str, relationship: RelationshipType = RelationshipType.PEER
+):
     """As an orchestrator, introduce two peers to each other."""
-    # Tell peer A about peer B
-    try:
-        manifest_b = requests.get(peer_b_url.rstrip("/") + "/.well-known/agent.json", timeout=10).json()
-        intro_for_a = IntroductionRequest(
-            from_agent_id=manifest_b.get("agent_id", "unknown"),
-            from_name=manifest_b.get("name", "Unknown"),
-            from_base_url=peer_b_url,
-            from_description=manifest_b.get("description", ""),
-            from_capabilities=[c["name"] for c in manifest_b.get("capabilities", [])],
-            proposed_relationship=relationship,
+    for recipient, source, relation in (
+        (peer_a_url, peer_b_url, relationship),
+        (peer_b_url, peer_a_url, mirror_relationship(relationship)),
+    ):
+        response = requests.get(source.rstrip("/") + "/.well-known/agent.json", timeout=10)
+        response.raise_for_status()
+        manifest = AgentManifest.model_validate(response.json())
+        intro = IntroductionRequest(
+            from_agent_id=manifest.agent_id,
+            from_name=manifest.name,
+            from_base_url=source,
+            from_description=manifest.description,
+            from_icon=manifest.icon,
+            from_capabilities=[cap.name for cap in manifest.capabilities],
+            proposed_relationship=relation,
             introduced_by=AGENT_ID,
         )
-        requests.post(peer_a_url.rstrip("/") + "/agent/introduce", json=intro_for_a.model_dump(), timeout=10)
-    except Exception:
-        pass
-
-    # Tell peer B about peer A
-    try:
-        manifest_a = requests.get(peer_a_url.rstrip("/") + "/.well-known/agent.json", timeout=10).json()
-        intro_for_b = IntroductionRequest(
-            from_agent_id=manifest_a.get("agent_id", "unknown"),
-            from_name=manifest_a.get("name", "Unknown"),
-            from_base_url=peer_a_url,
-            from_description=manifest_a.get("description", ""),
-            from_capabilities=[c["name"] for c in manifest_a.get("capabilities", [])],
-            proposed_relationship=relationship,
-            introduced_by=AGENT_ID,
+        response = requests.post(
+            recipient.rstrip("/") + "/agent/introduce",
+            json=intro.model_dump(mode="json"),
+            timeout=10,
         )
-        requests.post(peer_b_url.rstrip("/") + "/agent/introduce", json=intro_for_b.model_dump(), timeout=10)
-    except Exception:
-        pass
-
-
-def _mirror_relationship(rel: RelationshipType) -> RelationshipType:
-    """If someone says they're our orchestrator, we're their child, and vice versa."""
-    if rel == RelationshipType.ORCHESTRATOR:
-        return RelationshipType.CHILD
-    if rel == RelationshipType.CHILD:
-        return RelationshipType.ORCHESTRATOR
-    return RelationshipType.PEER
+        response.raise_for_status()
+        if not IntroductionResponse.model_validate(response.json()).accepted:
+            raise ValueError("A peer declined the introduction.")
 
 
 # ============ ACTION REQUEST / PERMISSION SYSTEM ============
 
-def handle_action_request(req: ActionRequest) -> ActionResponse:
-    """
-    Another agent is requesting we perform an action.
-    Check permissions, queue for approval if needed, or execute if auto-approved.
-    """
-    # Check if sender is known
-    sender_peer = PEERS.get(req.from_agent_id)
-    if not sender_peer:
-        return ActionResponse(
-            request_id=req.request_id, status=RequestStatus.DENIED,
-            message="Unknown agent. Introduce yourself first.",
-            decided_by="system",
-        )
 
-    # Check if pre-approved by orchestrator
-    if req.approved_by:
-        orchestrator = PEERS.get(req.approved_by)
-        if orchestrator and orchestrator.relationship == RelationshipType.ORCHESTRATOR:
-            # Orchestrator pre-approved — check if orchestrator has auto_approve permission
-            orch_rule = PERMISSION_RULES.get(req.approved_by)
-            if orch_rule and orch_rule.level == PermissionLevel.AUTO_APPROVE:
-                result = execute_tool(req.tool, req.parameters)
-                return ActionResponse(
-                    request_id=req.request_id,
-                    status=RequestStatus.APPROVED if result.get("success") else RequestStatus.DENIED,
-                    result=result.get("result"),
-                    message="Executed (orchestrator pre-approved)",
-                    decided_by=f"orchestrator:{req.approved_by}",
-                )
-
-    # Check permission rules for this sender
-    rule = PERMISSION_RULES.get(req.from_agent_id)
-    if rule:
-        if rule.level == PermissionLevel.AUTO_APPROVE:
-            result = execute_tool(req.tool, req.parameters)
-            return ActionResponse(
-                request_id=req.request_id,
-                status=RequestStatus.APPROVED if result.get("success") else RequestStatus.DENIED,
-                result=result.get("result"),
-                message="Executed (auto-approved)",
-                decided_by=f"auto_rule:{rule.set_by}",
-            )
-        elif rule.level == PermissionLevel.TOOLS_ONLY:
-            if req.tool in rule.allowed_tools:
-                result = execute_tool(req.tool, req.parameters)
-                return ActionResponse(
-                    request_id=req.request_id,
-                    status=RequestStatus.APPROVED if result.get("success") else RequestStatus.DENIED,
-                    result=result.get("result"),
-                    message=f"Executed (tool '{req.tool}' auto-approved)",
-                    decided_by=f"auto_rule:{rule.set_by}",
-                )
-
-    # Default: queue for user approval
-    PENDING_REQUESTS[req.request_id] = req
-    return ActionResponse(
-        request_id=req.request_id,
-        status=RequestStatus.PENDING,
-        message=f"Request queued for user approval. {req.from_name} wants to run '{req.tool}'.",
-        decided_by="pending_user",
-    )
-
-
-def approve_request(request_id: str, approved: bool, decided_by: str = "user") -> ActionResponse:
-    """User or orchestrator approves/denies a pending request."""
-    req = PENDING_REQUESTS.pop(request_id, None)
-    if not req:
-        return ActionResponse(
-            request_id=request_id, status=RequestStatus.EXPIRED,
-            message="Request not found or already processed.", decided_by=decided_by,
-        )
-
-    if not approved:
-        return ActionResponse(
-            request_id=request_id, status=RequestStatus.DENIED,
-            message="Request denied.", decided_by=decided_by,
-        )
-
+def _run_action(req: ActionRequest, decided_by: str) -> ActionResponse:
     result = execute_tool(req.tool, req.parameters)
     return ActionResponse(
-        request_id=request_id,
-        status=RequestStatus.APPROVED if result.get("success") else RequestStatus.DENIED,
+        request_id=req.request_id,
+        status=RequestStatus.APPROVED if result["success"] else RequestStatus.DENIED,
         result=result.get("result"),
-        message="Executed after approval.",
+        message=result.get("error") or "Tool executed.",
         decided_by=decided_by,
     )
 
 
-def set_permission(peer_agent_id: str, level: PermissionLevel,
-                    allowed_tools: list[str] = None, set_by: str = "user") -> PermissionRule:
+def _dispatch(req: ActionRequest, *, local: bool) -> ActionResponse:
+    """A tool's mandatory review flag takes precedence over any peer policy."""
+    capability = next((t for t in get_tool_definitions() if t["name"] == req.tool), None)
+    if not capability:
+        return ActionResponse(
+            request_id=req.request_id,
+            status=RequestStatus.DENIED,
+            message=f"Unknown tool: {req.tool}",
+            decided_by="system",
+        )
+
+    rule = PERMISSION_RULES.get(req.from_agent_id)
+    allowed = local or (
+        rule
+        and (
+            rule.level == PermissionLevel.AUTO_APPROVE
+            or (rule.level == PermissionLevel.TOOLS_ONLY and req.tool in rule.allowed_tools)
+        )
+    )
+    if allowed and not capability["requires_approval"]:
+        return _run_action(req, "local" if local else "peer_policy")
+
+    if PENDING_REQUESTS.setdefault(req.request_id, req) is not req:
+        return ActionResponse(
+            request_id=req.request_id,
+            status=RequestStatus.DENIED,
+            message="Request ID already pending.",
+            decided_by="system",
+        )
+    return ActionResponse(
+        request_id=req.request_id,
+        status=RequestStatus.PENDING,
+        message=f"Review '{req.tool}' in Approvals.",
+        decided_by="pending_user",
+    )
+
+
+def handle_action_request(req: ActionRequest) -> ActionResponse:
+    peer = runtime.PEERS.get(req.from_agent_id)
+    if not peer:
+        return ActionResponse(
+            request_id=req.request_id,
+            status=RequestStatus.DENIED,
+            message="Unknown agent. Introduce yourself first.",
+            decided_by="system",
+        )
+    req.from_name = peer.name
+    return _dispatch(req, local=False)
+
+
+def invoke_tool(tool: str, parameters: dict, sender: str | None = None) -> dict:
+    """Apply the same policy to direct calls and tool calls made during chat."""
+    req = ActionRequest(
+        from_agent_id=sender if sender is not None else AGENT_ID,
+        from_name="Local console",
+        tool=tool,
+        parameters=parameters,
+    )
+    action = _dispatch(req, local=True) if sender is None else handle_action_request(req)
+    return {
+        "tool": tool,
+        "success": action.status == RequestStatus.APPROVED,
+        "status": action.status,
+        "request_id": action.request_id,
+        "result": action.result,
+        "message": action.message,
+        "error": action.message if action.status == RequestStatus.DENIED else None,
+    }
+
+
+def approve_request(request_id: str, approved: bool, decided_by: str = "user") -> ActionResponse:
+    """Consume a pending request once, whether approved or denied."""
+    req = PENDING_REQUESTS.pop(request_id, None)
+    if not req:
+        return ActionResponse(
+            request_id=request_id,
+            status=RequestStatus.EXPIRED,
+            message="Request not found or already processed.",
+            decided_by=decided_by,
+        )
+
+    if not approved:
+        return ActionResponse(
+            request_id=request_id,
+            status=RequestStatus.DENIED,
+            message="Request denied.",
+            decided_by=decided_by,
+        )
+
+    return _run_action(req, decided_by)
+
+
+def set_permission(
+    peer_agent_id: str,
+    level: PermissionLevel,
+    allowed_tools: list[str] | None = None,
+    set_by: str = "user",
+) -> PermissionRule:
     """Set permission level for a peer."""
+    peer = runtime.PEERS.get(peer_agent_id)
+    if not peer:
+        raise ValueError("Unknown peer.")
+    if level == PermissionLevel.TOOLS_ONLY and not allowed_tools:
+        raise ValueError("Select at least one tool to auto-approve.")
     rule = PermissionRule(
         peer_agent_id=peer_agent_id,
         level=level,
@@ -326,10 +348,8 @@ def set_permission(peer_agent_id: str, level: PermissionLevel,
     )
     PERMISSION_RULES[peer_agent_id] = rule
 
-    # Also update the peer's stored permission
-    if peer_agent_id in PEERS:
-        PEERS[peer_agent_id].permission = level
-        PEERS[peer_agent_id].allowed_tools = allowed_tools or []
+    peer.permission = level
+    peer.allowed_tools = rule.allowed_tools
 
     return rule
 
@@ -345,15 +365,16 @@ def get_pending_requests() -> list[dict]:
             "parameters": req.parameters,
             "reason": req.reason,
         }
-        for req in PENDING_REQUESTS.values()
+        for req in PENDING_REQUESTS.copy().values()
     ]
 
 
 # ============ SHARED MEMORY ============
 
+
 def handle_memory_update(req: MemoryUpdateRequest):
     """Receive memory updates from a peer — awareness without action."""
-    sender = PEERS.get(req.sender)
+    sender = runtime.PEERS.get(req.sender)
     if not sender:
         return {"accepted": 0, "message": "Unknown sender"}
 
@@ -369,15 +390,18 @@ def handle_memory_update(req: MemoryUpdateRequest):
 
 def push_memory(peer_agent_id: str, key: str, value: str):
     """Push a memory entry to a specific peer."""
-    peer = PEERS.get(peer_agent_id)
+    identity = runtime_identity()
+    peer = runtime.PEERS.get(peer_agent_id)
     if not peer:
         return {"success": False, "error": "Unknown peer"}
 
-    entry = MemoryEntry(key=key, value=value, source_agent_id=AGENT_ID, source_name=APP_NAME)
+    entry = MemoryEntry(
+        key=key, value=value, source_agent_id=AGENT_ID, source_name=identity["name"]
+    )
     try:
         resp = requests.post(
             peer.base_url.rstrip("/") + "/agent/memory",
-            json={"entries": [entry.model_dump()], "sender": AGENT_ID},
+            json={"entries": [entry.model_dump(mode="json")], "sender": AGENT_ID},
             timeout=10,
         )
         return {"success": resp.ok}
@@ -387,81 +411,80 @@ def push_memory(peer_agent_id: str, key: str, value: str):
 
 def get_shared_memories() -> list[MemoryEntry]:
     """Get all shared memory entries."""
-    # Clean expired entries
-    now = datetime.now()
-    expired = []
-    for key, entry in SHARED_MEMORY.items():
-        if entry.ttl_seconds:
-            created = datetime.fromisoformat(entry.timestamp)
-            if (now - created).total_seconds() > entry.ttl_seconds:
-                expired.append(key)
-    for key in expired:
-        del SHARED_MEMORY[key]
-
+    now = datetime.now(timezone.utc)
+    for key, entry in SHARED_MEMORY.copy().items():
+        if (
+            entry.ttl_seconds
+            and (now - entry.timestamp.astimezone(timezone.utc)).total_seconds()
+            >= entry.ttl_seconds
+        ):
+            SHARED_MEMORY.pop(key, None)
     return list(SHARED_MEMORY.values())
 
 
 # ============ DISCOVERY (UDP broadcast) ============
 
+
 def broadcast_presence(base_url: str):
     """Broadcast this agent's presence on the local network via UDP."""
+    identity = runtime_identity()
     announcement = DiscoveryAnnouncement(
-        agent_id=AGENT_ID, name=APP_NAME, base_url=base_url,
-        description=APP_DESCRIPTION, icon=APP_ICON, tags=APP_TAGS,
+        agent_id=AGENT_ID,
+        name=identity["name"],
+        base_url=base_url,
+        description=identity["description"],
+        icon=identity["icon"],
+        tags=identity["tags"],
     )
-    msg = json.dumps(announcement.model_dump()).encode()
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.sendto(msg, ("255.255.255.255", DISCOVERY_PORT))
-        sock.close()
-    except Exception:
-        pass  # Discovery is best-effort
+        sock.sendto(announcement.model_dump_json().encode(), ("255.255.255.255", DISCOVERY_PORT))
 
 
 def start_discovery_listener():
-    """Listen for other agents broadcasting on the network."""
-    def _listen():
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("", DISCOVERY_PORT))
-            sock.settimeout(2.0)
-            while True:
-                try:
-                    data, addr = sock.recvfrom(4096)
-                    announcement = json.loads(data.decode())
-                    aid = announcement.get("agent_id", "")
-                    if aid and aid != AGENT_ID:
-                        DISCOVERED_AGENTS[aid] = DiscoveryAnnouncement(**announcement)
-                except socket.timeout:
-                    continue
-                except Exception:
-                    continue
-        except Exception:
-            pass
+    """Return a stop event so the FastAPI lifespan can release the listener."""
+    stop = threading.Event()
 
-    thread = threading.Thread(target=_listen, daemon=True)
-    thread.start()
+    def listen():
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("", DISCOVERY_PORT))
+                sock.settimeout(0.5)
+                while not stop.is_set():
+                    try:
+                        data, _ = sock.recvfrom(4096)
+                        announcement = DiscoveryAnnouncement.model_validate_json(data)
+                        if announcement.agent_id and announcement.agent_id != AGENT_ID:
+                            DISCOVERED_AGENTS[announcement.agent_id] = announcement
+                    except (socket.timeout, ValueError):
+                        continue
+        except OSError:
+            logging.exception("UDP discovery unavailable")
+
+    threading.Thread(target=listen, daemon=True).start()
+    return stop
 
 
 def get_discovered_agents() -> list[dict]:
     """Get agents discovered on the local network."""
-    return [a.model_dump() for a in DISCOVERED_AGENTS.values()]
+    return [a.model_dump() for a in DISCOVERED_AGENTS.copy().values()]
 
 
-# ============ CHAT (the brain) ============
+# ============ CHAT ============
+
 
 def _build_system_prompt():
+    identity = runtime_identity()
     tool_descriptions = []
-    for name, t in TOOLS.items():
-        params = json.dumps(t["parameters"]) if t["parameters"] else "none"
-        tool_descriptions.append(f"- {name}: {t['description']}\n  Parameters: {params}")
+    for tool in get_tool_definitions():
+        params = json.dumps(tool["parameters"]) if tool["parameters"] else "none"
+        tool_descriptions.append(f"- {tool['name']}: {tool['description']}\n  Parameters: {params}")
 
     peer_section = ""
-    if PEERS:
+    if runtime.PEERS:
         lines = []
-        for peer in PEERS.values():
+        for peer in runtime.PEERS.copy().values():
             rel = peer.relationship.value
             perm = peer.permission.value
             lines.append(
@@ -479,10 +502,15 @@ def _build_system_prompt():
 
     pending_section = ""
     if PENDING_REQUESTS:
-        pending_lines = [f"- {r.from_name} wants to run '{r.tool}' (id: {r.request_id})" for r in PENDING_REQUESTS.values()]
-        pending_section = "\n\nPENDING REQUESTS (awaiting user approval):\n" + "\n".join(pending_lines)
+        pending_lines = [
+            f"- {r.from_name} wants to run '{r.tool}' (id: {r.request_id})"
+            for r in PENDING_REQUESTS.copy().values()
+        ]
+        pending_section = "\n\nPENDING REQUESTS (awaiting user approval):\n" + "\n".join(
+            pending_lines
+        )
 
-    return f"""You are the AI agent embedded in {APP_NAME}. {APP_DESCRIPTION}
+    return f"""You are the AI agent embedded in {identity["name"]}. {identity["description"]}
 
 Protocol: AAP v2.0 — you support introductions, hierarchical relationships, permission-gated actions, and shared memory.
 
@@ -503,18 +531,14 @@ RULES:
 
 
 def chat(request: AgentChatRequest) -> AgentChatResponse:
-    client = _get_llm_client()
     conv_id = request.conversation_id or uuid.uuid4().hex
-    if conv_id not in CONVERSATIONS:
-        CONVERSATIONS[conv_id] = []
-
-    history = CONVERSATIONS[conv_id]
+    history = CONVERSATIONS.get(conv_id, []).copy()
     history.append({"role": "user", "content": request.message})
 
     messages = [{"role": "system", "content": _build_system_prompt()}]
     messages.extend(history[-20:])
 
-    assistant_msg = _llm_chat(client, messages)
+    assistant_msg = _llm_chat(messages)
     actions_taken = []
 
     tool_blocks = re.findall(r"```tool\s*\n(.*?)\n```", assistant_msg, re.DOTALL)
@@ -527,22 +551,10 @@ def chat(request: AgentChatRequest) -> AgentChatResponse:
                 tool_name = call.get("tool", "")
                 params = call.get("parameters", {})
 
-                if tool_name == "send_to_peer":
-                    peer_result = _send_to_peer(params.get("peer_name", ""), params.get("message", ""))
-                    tool_results.append(f"[send_to_peer] {json.dumps(peer_result)}")
-                    actions_taken.append({"tool": tool_name, "params": params, "result": peer_result})
-                elif tool_name == "request_peer_action":
-                    req_result = _request_peer_action(
-                        params.get("peer_name", ""), params.get("tool", ""),
-                        params.get("parameters", {}), params.get("reason", ""),
-                    )
-                    tool_results.append(f"[request_peer_action] {json.dumps(req_result)}")
-                    actions_taken.append({"tool": tool_name, "params": params, "result": req_result})
-                else:
-                    result = execute_tool(tool_name, params)
-                    tool_results.append(f"[{tool_name}] {json.dumps(result, default=str)}")
-                    actions_taken.append({"tool": tool_name, "params": params, "result": result})
-            except Exception as e:
+                result = invoke_tool(tool_name, params, request.sender)
+                tool_results.append(f"[{tool_name}] {json.dumps(result, default=str)}")
+                actions_taken.append({"tool": tool_name, "params": params, "result": result})
+            except (ValueError, TypeError, AttributeError) as e:
                 tool_results.append(f"[error] {str(e)}")
 
         history.append({"role": "assistant", "content": assistant_msg})
@@ -550,15 +562,23 @@ def chat(request: AgentChatRequest) -> AgentChatResponse:
 
         messages2 = [{"role": "system", "content": _build_system_prompt()}]
         messages2.extend(history[-20:])
-        final_msg = _llm_chat(client, messages2)
+        try:
+            final_msg = _llm_chat(messages2)
+        except RuntimeError:
+            # Do not encourage a retry of actions that already ran.
+            final_msg = (
+                "The model could not summarize the tool calls. Check their status before retrying."
+            )
     else:
         final_msg = assistant_msg
 
     final_msg = re.sub(r"```tool\s*\n.*?\n```", "", final_msg, flags=re.DOTALL).strip()
     history.append({"role": "assistant", "content": final_msg})
 
+    CONVERSATIONS[conv_id] = history[-20:]
     return AgentChatResponse(
-        message=final_msg, conversation_id=conv_id,
+        message=final_msg,
+        conversation_id=conv_id,
         actions_taken=actions_taken,
         suggestions=_generate_suggestions(actions_taken),
     )
@@ -573,80 +593,44 @@ def _generate_suggestions(actions):
     return ["Tell me more", "Show my peers", "What's in shared memory?"]
 
 
-def _send_to_peer(peer_name: str, message: str) -> dict:
-    target = _find_peer(peer_name)
-    if not target:
-        return {"success": False, "error": f"No peer matching '{peer_name}'."}
-    try:
-        resp = requests.post(
-            target.base_url.rstrip("/") + "/agent/chat",
-            json={"message": message, "sender": AGENT_ID,
-                  "sender_relationship": _mirror_relationship(target.relationship).value},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        target.last_seen = datetime.now().isoformat()
-        return {"success": True, "peer": target.name, "response": resp.json().get("message", "")}
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-
-def _request_peer_action(peer_name: str, tool: str, parameters: dict, reason: str = "") -> dict:
-    """Request a peer to perform an action (goes through their permission system)."""
-    target = _find_peer(peer_name)
-    if not target:
-        return {"success": False, "error": f"No peer matching '{peer_name}'."}
-
-    req = ActionRequest(
-        from_agent_id=AGENT_ID, from_name=APP_NAME,
-        tool=tool, parameters=parameters, reason=reason,
-    )
-
-    try:
-        resp = requests.post(
-            target.base_url.rstrip("/") + "/agent/request",
-            json=req.model_dump(), timeout=30,
-        )
-        resp.raise_for_status()
-        return resp.json()
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-
-def _find_peer(name: str) -> PeerAgent | None:
-    for peer in PEERS.values():
-        if name.lower() in peer.name.lower() or name.lower() in peer.agent_id.lower():
-            return peer
-    return None
-
-
-# ============ PEER MANAGEMENT (legacy compat) ============
-
-def register_peer(base_url: str, relationship: RelationshipType = RelationshipType.PEER) -> PeerAgent:
-    return introduce_to(base_url, relationship)
-
 def unregister_peer(agent_id: str):
-    if agent_id in PEERS:
-        del PEERS[agent_id]
+    if runtime.PEERS.pop(agent_id, None) is not None:
         PERMISSION_RULES.pop(agent_id, None)
+        for key, req in PENDING_REQUESTS.copy().items():
+            if req.from_agent_id == agent_id:
+                PENDING_REQUESTS.pop(key, None)
         return True
     return False
 
+
 def get_peers() -> list[PeerAgent]:
-    return list(PEERS.values())
+    return list(runtime.PEERS.copy().values())
 
 
 # ============ STATUS ============
 
+
 def get_status() -> AgentStatus:
-    orchestrators = sum(1 for p in PEERS.values() if p.relationship == RelationshipType.ORCHESTRATOR)
-    children = sum(1 for p in PEERS.values() if p.relationship == RelationshipType.CHILD)
+    identity = runtime_identity()
+    orchestrators = sum(
+        1 for p in runtime.PEERS.copy().values() if p.relationship == RelationshipType.ORCHESTRATOR
+    )
+    children = sum(
+        1 for p in runtime.PEERS.copy().values() if p.relationship == RelationshipType.CHILD
+    )
     return AgentStatus(
-        agent_id=AGENT_ID, name=APP_NAME, protocol="aap/2.0", status="online",
+        agent_id=AGENT_ID,
+        name=identity["name"],
+        protocol="aap/2.0",
+        status="online",
         uptime_seconds=round(time.time() - START_TIME, 1),
-        conversations_active=len(CONVERSATIONS), peers_connected=len(PEERS),
-        orchestrators=orchestrators, children=children,
+        conversations_active=len(CONVERSATIONS),
+        peers_connected=len(runtime.PEERS),
+        orchestrators=orchestrators,
+        children=children,
         pending_requests=len(PENDING_REQUESTS),
-        shared_memories=len(SHARED_MEMORY),
-        capabilities_count=len(TOOLS),
+        shared_memories=len(get_shared_memories()),
+        chat_enabled=bool(LLM_PROVIDER in CHAT_ENDPOINTS and LLM_API_KEY and LLM_MODEL),
+        discovery_enabled=DISCOVERY_ENABLED,
+        capabilities_count=len(get_tool_definitions()),
     )

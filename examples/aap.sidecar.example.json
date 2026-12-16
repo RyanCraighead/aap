@@ -1,0 +1,111 @@
+{
+  "version": "0.1",
+  "target": {
+    "name": "AAP demo service",
+    "description": "AAP sidecar for an existing application.",
+    "root": "..",
+    "icon": "🧩",
+    "tags": ["sidecar", "python", "fastapi"]
+  },
+  "adapters": [
+    {
+      "name": "repo_cli",
+      "type": "cli",
+      "working_directory": ".",
+      "operations": [
+        {
+          "name": "run_tests",
+          "description": "Run the repository test suite",
+          "command": ["python", "-m", "pytest", "-q"],
+          "timeout_seconds": 300
+        }
+      ]
+    },
+    {
+      "name": "local_http",
+      "type": "http",
+      "base_url": "http://127.0.0.1:8000",
+      "operations": [
+        {
+          "name": "call_endpoint",
+          "description": "Call an HTTP endpoint on the wrapped app",
+          "method": "{{method}}",
+          "path": "{{path}}",
+          "body": "{{body}}",
+          "timeout_seconds": 60
+        }
+      ]
+    },
+    {
+      "name": "repo_files",
+      "type": "filesystem",
+      "working_directory": ".",
+      "operations": [
+        {
+          "name": "read_file",
+          "description": "Read a file from the repository",
+          "read_path": "{{path}}",
+          "parse_as": "text"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "name": "run_tests",
+      "description": "Run the repository test suite",
+      "adapter": "repo_cli",
+      "operation": "run_tests",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "examples": ["Run the tests"],
+      "requires_approval": true
+    },
+    {
+      "name": "call_http_endpoint",
+      "description": "Call an HTTP endpoint exposed by the wrapped app",
+      "adapter": "local_http",
+      "operation": "call_endpoint",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "HTTP method like GET or POST"
+          },
+          "path": {
+            "type": "string",
+            "description": "Request path"
+          },
+          "body": {
+            "type": "object",
+            "description": "Optional JSON body"
+          }
+        },
+        "required": ["method", "path"]
+      },
+      "examples": ["Call GET /agent/status", "POST to /agent/execute with a greeting"],
+      "requires_approval": true
+    },
+    {
+      "name": "read_repo_file",
+      "description": "Read a file from the repository",
+      "adapter": "repo_files",
+      "operation": "read_file",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path relative to the repo root"
+          }
+        },
+        "required": ["path"]
+      },
+      "examples": ["Read README.md"],
+      "requires_approval": true
+    }
+  ]
+}

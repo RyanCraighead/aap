@@ -1,178 +1,112 @@
-# AAP — Agentic App Protocol v2.0
+# Agentic App Protocol (AAP)
 
-A communication standard for software that behaves as an agent. Every AAP app exposes HTTP endpoints that let it be discovered, introduce itself to other apps, communicate, share awareness, and request actions — all gated by a permission system that keeps humans in control.
+[![Checks](https://github.com/RyanCraighead/aap/actions/workflows/checks.yml/badge.svg)](https://github.com/RyanCraighead/aap/actions/workflows/checks.yml)
 
-## Quick Start
+AAP is a Python reference implementation of a protocol for connecting apps through **discoverable tools and explicit approvals**. An app publishes its capabilities as JSON. Another app can request a tool by name, and the receiving runtime decides whether to run it or wait for a person to review the parameters.
 
-```bash
-git clone https://github.com/YOUR_USERNAME/aap.git
-cd aap
-pip install -r requirements.txt
-set CEREBRAS_API_KEY=your_key_here
-uvicorn app.app:app --reload --port 8000
+The browser console uses the same HTTP API as a peer. You can run tools, connect two agents and review requests **without an AI account or a frontend build**.
+
+![AAP tool explorer showing the live JSON response from get_app_info](docs/console.png)
+
+## Run locally
+
+Use Python 3.11 or newer. From the repository root, create a virtual environment with `python -m venv .venv`. Activate it with `.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` on macOS and Linux.
+
+```sh
+python -m pip install -r requirements.txt
+python -m uvicorn app.app:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://localhost:8000. You've got a running AAP agent with a chat interface, tool system, and peer networking.
+Open the [console](http://127.0.0.1:8000), [capability manifest](http://127.0.0.1:8000/.well-known/agent.json) or [interactive API docs](http://127.0.0.1:8000/docs).
 
-## What Is an Agentic App?
+### Try it in a minute
 
-Traditional software is rigid — buttons, forms, menus. An agentic app has an embedded AI agent you talk to in natural language. It executes actions using registered tools. Multiple agentic apps discover each other and communicate, creating a network of intelligent software that coordinates with human approval.
+1. **Run a tool.** Choose `hello`, enter `Ada` and click **Run tool**. The response contains `Hello, Ada!`.
+2. **Inspect the repo.** Run `inspect_target_repo` with the root blank. The inspector detects frameworks and scripts, then proposes a configuration without writing files.
+3. **Review an action.** Select `reload_sidecar` and click **Request approval**. Open **Approvals** to see the caller and parameters. Deny it to discard the request, or approve it to refresh the configuration.
 
-## Protocol Endpoints
-
-Every AAP v2.0 app exposes:
-
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/.well-known/agent.json` | GET | Capability manifest — identity + discovery |
-| `/agent/chat` | POST | Natural language instruction |
-| `/agent/execute` | POST | Direct tool invocation |
-| `/agent/status` | GET | Health + state |
-| `/agent/peers` | GET | List known peers |
-| `/agent/peers/register` | POST | Connect to another app |
-| `/agent/peers/unregister` | POST | Disconnect from a peer |
-| `/agent/introduce` | POST | Introduction handshake |
-| `/agent/introduce-peers` | POST | Orchestrator introduces two peers |
-| `/agent/request` | POST | Request an action (permission-gated) |
-| `/agent/requests/pending` | GET | List pending action requests |
-| `/agent/approve` | POST | Approve or deny a request |
-| `/agent/permissions` | POST | Set permission level for a peer |
-| `/agent/memory` | GET/POST | Shared memory read/write |
-| `/agent/discover` | GET | List discovered agents on network |
-| `/agent/discover/broadcast` | POST | Broadcast presence via UDP |
-
-
-## Core Concepts
-
-### Manifest
-
-`/.well-known/agent.json` — the identity card. Contains the app's name, agent ID, description, capabilities (tools), tags, icon, and flags for whether it accepts introductions and orchestration.
-
-```json
-{
-  "protocol": "aap/2.0",
-  "name": "My App",
-  "agent_id": "my-app-a1b2c3",
-  "description": "What this app does",
-  "base_url": "http://localhost:8000",
-  "capabilities": [
-    {
-      "name": "my_tool",
-      "description": "What it does",
-      "parameters": {},
-      "examples": ["Do the thing"]
-    }
-  ],
-  "tags": ["example"],
-  "icon": "🤖",
-  "accepts_introductions": true,
-  "accepts_orchestration": true
-}
-```
-
-### Chat
-
-`/agent/chat` — natural language communication. Messages carry sender identity and relationship context so the agent knows who's talking and what authority they have.
-
-### Introduction System
-
-`/agent/introduce` — how apps meet. An app sends its identity, capabilities, and a proposed relationship type. The receiving app accepts, stores the peer, and mirrors the relationship. Apps can also be introduced to each other by a third party (an orchestrator) via `/agent/introduce-peers`.
-
-### Relationship Hierarchy
-
-Three relationship types:
-
-- **peer** — equal, bidirectional, neither controls the other
-- **orchestrator** — parent that manages children, can set permissions and introduce peers to each other
-- **child** — reports to an orchestrator, follows its permission rules
-
-Relationships mirror automatically. If App A introduces itself as an orchestrator, App B records itself as App A's child.
-
-### Permission System
-
-The core safety layer. By default, all cross-app actions require user approval (`ask_always`).
-
-| Level | Behavior |
-|---|---|
-| `ask_always` | Every action requires user approval (default) |
-| `auto_approve` | All actions from this peer are auto-approved |
-| `tools_only` | Only whitelisted tools are auto-approved |
-
-- Users can change permission levels per-peer through the UI
-- Orchestrators can pre-approve requests for their children
-- Pending requests queue up and appear in the Agent Bar for human decision
-- An app **never** takes action on another app without approval
-
-### Shared Memory
-
-`/agent/memory` — awareness without action. Apps push key-value memory entries to peers with optional TTL expiration. This lets apps stay aware of each other's state without triggering any actions. The AI agent sees shared memories in its system prompt.
-
-### Discovery
-
-UDP broadcast on port 9700. Apps announce their presence and listen for others on the local network. Discovered agents appear in the UI where users can choose to connect. Think of it like Bonjour/mDNS for agentic apps.
-
-### Status
-
-`/agent/status` — health and state: uptime, peer count, orchestrator/child counts, pending requests, shared memories, capabilities count.
-
-## Adding Tools
-
-Edit `app/agent_tools.py`:
+The same greeting works from a Python client.
 
 ```python
-@tool(
-    name="my_tool",
-    description="What this tool does",
-    parameters={"type": "object", "properties": {"arg": {"type": "string"}}},
-    examples=["Do the thing", "Run my tool"],
+import requests
+
+response = requests.post(
+    "http://127.0.0.1:8000/agent/execute",
+    json={"tool": "hello", "parameters": {"name": "Ada"}},
+    timeout=5,
 )
-def my_tool(arg="default"):
-    # Your logic here
-    return {"success": True, "result": "done"}
+response.raise_for_status()
+print(response.json()["result"])  # {'message': 'Hello, Ada!'}
 ```
 
-The agent automatically discovers and uses registered tools via the `@tool` decorator.
+## Connect two apps
 
-## Connecting Two Apps
+Keep the first server running. In a second terminal, activate the same environment and run `python -m uvicorn app.app:app --host 127.0.0.1 --port 8001`.
 
-1. Start App A on port 8000, App B on port 8001
-2. In App A's Agent Bar, open the Peers panel and connect to `http://localhost:8001`
-3. The apps exchange introductions and become peers
-4. Say "Tell App B to do something" in App A's chat
-5. App B receives the request and queues it for user approval
+1. In [Peers on port 8000](http://127.0.0.1:8000/#peers), connect to `http://127.0.0.1:8001`. The handshake exchanges agent IDs, callback URLs and capabilities.
+2. On port 8000, select `request_peer_action`. Enter `AAP Console` as the peer, `hello` as the tool and `{"name":"Ada"}` as the parameters.
+3. Approve the outgoing request on port 8000. Then open [Approvals on port 8001](http://127.0.0.1:8001/#approvals) and approve the incoming action to see the result.
 
-Or use discovery — click "Broadcast Presence" and apps on the same network find each other automatically.
+Peers start with **Always ask**. In **Peers**, choose **Selected tools** to allow only specific calls, or **Auto-approve** for ordinary tools. A tool marked `requires_approval` still needs manual review. Denied and completed requests leave the queue.
 
-## Orchestration
+## Wrap an existing app
 
-An orchestrator app can:
+An AAP sidecar maps a tool name and parameter schema to a CLI command, HTTP operation or file read. The wrapped application keeps its own code and entry point.
 
-1. Introduce two child apps to each other via `/agent/introduce-peers`
-2. Set permission rules on children (auto-approve specific tools, etc.)
-3. Pre-approve action requests between children
+To try the [example configuration](examples/aap.sidecar.example.json), set `AAP_SIDECAR_CONFIG` in the server terminal before starting AAP. Use the file in place so its relative target root resolves to this repository.
 
-This enables hierarchical workflows where a top-level orchestrator coordinates multiple specialized apps.
-
-## Customization
-
-| File | What to change |
-|---|---|
-| `app/agent.py` | `APP_NAME`, `APP_DESCRIPTION`, `APP_ICON`, `APP_TAGS`, LLM settings |
-| `app/agent_tools.py` | Your app's capabilities — add tools here |
-| `app/agent_protocol.py` | Protocol models (usually don't need to touch this) |
-| `app/app.py` | Additional API routes for your app's domain logic |
-| `static/` | Frontend UI |
-
-## LLM Configuration
-
-The template uses Cerebras by default. Set your API key:
-
-```bash
-set CEREBRAS_API_KEY=your_key_here
+```powershell
+$env:AAP_SIDECAR_CONFIG = "examples/aap.sidecar.example.json"
+python -m uvicorn app.app:app --host 127.0.0.1 --port 8000
 ```
 
-To use a different provider, set `LLM_PROVIDER` and `LLM_MODEL` environment variables, or edit the config in `app/agent.py`.
+```sh
+AAP_SIDECAR_CONFIG=examples/aap.sidecar.example.json python -m uvicorn app.app:app --host 127.0.0.1 --port 8000
+```
 
-## License
+Run `read_repo_file` with `README.md` and approve it. The example also exposes `run_tests` (requires development dependencies) and `call_http_endpoint` (try `GET` and `/agent/status`).
 
-MIT
+For another project, set `AAP_TARGET_ROOT` to its directory and unset `AAP_SIDECAR_CONFIG`. Review the inspector's suggested commands and HTTP base URL before enabling them. The inspector samples up to 400 files. It recognizes common package files, web frameworks and OpenAPI descriptions. Its suggestions are starting points and may need edits.
+
+AAP looks for `aap.sidecar.json`, `aap.integration.json` or `.aap/sidecar.json` in that order. `target.root` is relative to the configuration file. The config writer only creates new files at those locations and never replaces an existing one.
+
+## Implementation
+
+The [HTTP reference](docs/protocol.md) covers the handshake, request lifecycle, decision statuses and endpoint list.
+
+| Component | Responsibility |
+| --- | --- |
+| [FastAPI routes](app/app.py) | Serve the console, manifest, approval queue and sidecar administration endpoints |
+| [Protocol models](app/agent_protocol.py) | Define the Pydantic schemas exchanged between agents |
+| [Agent](app/agent.py) | Handle peer introductions, action policies, shared memory with expiry and optional chat |
+| [Tool registry](app/agent_tools.py) | Register Python functions with `@tool` and combine them with sidecar capabilities |
+| [Sidecar](app/sidecar.py) | Inspect projects, load configuration and execute CLI, HTTP and filesystem operations |
+| [Console](static/) | Render the manifest as an interactive tool explorer using HTML, CSS and JavaScript |
+
+### Optional settings
+
+| Environment variable | Purpose |
+| --- | --- |
+| `AAP_APP_NAME`, `AAP_AGENT_ID` | Set a display name and a stable ID. Use a different ID for each running agent. |
+| `AAP_DISCOVERY=1` | Enable UDP listening and the manual broadcast button. The default discovery port is 9700. |
+| `LLM_PROVIDER`, `LLM_MODEL` | Set the provider to `openai` or `cerebras` and choose a chat model available to your account. |
+| `LLM_API_KEY` | Supply a key for the selected provider, or use its matching `OPENAI_API_KEY` or `CEREBRAS_API_KEY`. |
+
+Chat sends conversation context, peer information, shared memory and tool results to the configured provider. Keep keys in the server environment.
+
+### Trust and persistence
+
+This is a **single-process, local development server**. Keep it on loopback and use only trusted peers and configurations. The API has no authentication. Peer IDs are self-reported, and anyone with API access can approve requests, change permissions and use administrative endpoints. CLI adapters run with the server user's privileges. Review configurations before loading them.
+
+Peer registrations, policies, approvals, chat history and memory live in process and reset on restart. Sidecar files persist on disk.
+
+## Development
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m ruff check .
+python -m ruff format --check .
+```
+
+The [test suite](tests/) exercises the API, permission rules, peer handshakes, memory expiry, repository inspection and adapter behavior. External chat and HTTP calls are mocked. [GitHub Actions](.github/workflows/checks.yml) runs the suite on Python 3.11 and 3.13 and checks the console JavaScript with Node.js.

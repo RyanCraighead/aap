@@ -1,121 +1,188 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>My Agentic App</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
-    <link rel="stylesheet" href="/static/style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-</head>
-<body>
-    <div id="toast-container" aria-live="polite"></div>
-
-    <nav>
-        <div class="nav-inner">
-            <div class="nav-brand">🤖 <span>My Agentic App</span></div>
-            <div class="nav-status">
-                <span class="status-dot"></span>
-                <span id="agent-status-text">Agent Online</span>
-            </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AAP · Agent console</title>
+    <link rel="icon" href="/static/mark.svg" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <div class="top row">
+          <a href="#tools" class="brand"
+            ><img src="/static/mark.svg" width="34" height="34" alt="" />AAP</a
+          >
+          <span class="subtitle">Agentic App Protocol</span>
+          <div class="spacer"></div>
+          <a class="resource" href="/.well-known/agent.json" target="_blank" rel="noopener"
+            >Manifest <span data-icon="external"></span
+          ></a>
+          <a class="resource" href="/docs" target="_blank" rel="noopener"
+            >API docs <span data-icon="external"></span
+          ></a>
+          <a class="status" href="/agent/status" target="_blank" rel="noopener"
+            ><i></i><span id="connection">Checking</span></a
+          >
         </div>
-    </nav>
-
-    <main>
-        <div class="hero">
-            <h1>Welcome to Your Agentic App</h1>
-            <p>This app has an embedded AI agent. Use the Agent Bar below to talk to it, or connect it to other agentic apps.</p>
-            <div class="hero-actions">
-                <button class="btn btn-primary" onclick="document.getElementById('agent-bar').classList.add('expanded'); document.getElementById('agent-input').focus();">
-                    💬 Open Agent Bar
-                </button>
-                <a href="/.well-known/agent.json" target="_blank" class="btn btn-ghost">📋 View Manifest</a>
-                <a href="/agent/status" target="_blank" class="btn btn-ghost">📊 Agent Status</a>
-            </div>
+        <nav aria-label="Console">
+          <a href="#tools"><span data-icon="box"></span>Tools</a>
+          <a href="#peers"><span data-icon="peers"></span>Peers</a>
+          <a href="#approvals"
+            ><span data-icon="shield"></span>Approvals <b id="pending" hidden></b
+          ></a>
+          <a href="#memory"><span data-icon="memory"></span>Memory</a>
+          <a href="#discovery"><span data-icon="radio"></span>Discovery</a>
+          <a href="#chat"><span data-icon="chat"></span>Chat</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="tools">
+        <div class="intro row">
+          <div>
+            <h1>Tool explorer</h1>
+            <p>Choose a capability, set its parameters and inspect the live response.</p>
+          </div>
+          <a class="runtime" href="/sidecar/status" target="_blank" rel="noopener"
+            ><span data-icon="server"></span><span id="mode">Runtime</span></a
+          >
         </div>
-
-        <div class="info-grid">
-            <div class="info-card">
-                <h3>🧠 Agent Chat</h3>
-                <p>Talk to your app in natural language. The agent understands your tools and can execute them.</p>
+        <div class="workspace">
+          <aside>
+            <div class="row library">
+              <h2>Capabilities</h2>
+              <b id="total">0</b>
             </div>
-            <div class="info-card">
-                <h3>🔗 Peer-to-Peer</h3>
-                <p>Connect to other AAP-compliant apps. They can communicate and delegate tasks to each other.</p>
-            </div>
-            <div class="info-card">
-                <h3>⚡ Tool System</h3>
-                <p>Add tools in <code>agent_tools.py</code>. The agent automatically discovers and uses them.</p>
-            </div>
-            <div class="info-card">
-                <h3>📋 Manifest</h3>
-                <p>Your app advertises its capabilities at <code>/.well-known/agent.json</code> for discovery.</p>
-            </div>
-        </div>
-    </main>
-
-    <!-- Agent Bar -->
-    <div id="agent-bar" class="agent-bar">
-        <div class="agent-bar-header" id="agent-bar-toggle">
-            <div class="agent-bar-title">
-                <span class="agent-pulse"></span>
-                <span>🤖 Agent</span>
-            </div>
-            <div class="agent-bar-actions">
-                <button class="agent-icon-btn" id="btn-agent-peers" title="Peers">
-                    🔗 <span id="peer-count">0</span>
-                </button>
-                <button class="agent-icon-btn" id="btn-agent-requests" title="Pending Requests">
-                    📋 <span id="request-count">0</span>
-                </button>
-                <button class="agent-icon-btn" id="btn-agent-memory" title="Shared Memory">
-                    🧠
-                </button>
-                <button class="agent-icon-btn" id="btn-agent-discovery" title="Discovery">
-                    📡
-                </button>
-                <button class="agent-icon-btn" id="btn-agent-expand" title="Expand (Ctrl+/)">⤢</button>
-            </div>
-        </div>
-        <div class="agent-bar-body" id="agent-bar-body">
-            <div class="agent-messages" id="agent-messages">
-                <div class="agent-msg agent-msg-system">
-                    👋 I'm your app's agent. Ask me anything or tell me what to do.
+            <label class="search"
+              ><span data-icon="search"></span
+              ><input
+                id="filter"
+                type="search"
+                aria-label="Filter tools"
+                placeholder="Filter tools…"
+            /></label>
+            <div id="tool-list"></div>
+            <div class="legend"><span data-icon="lock"></span>Requires approval</div>
+          </aside>
+          <article id="runner">
+            <div class="editor">
+              <div class="row title">
+                <h2 id="tool-name">Connecting…</h2>
+                <span class="spacer"></span
+                ><span class="endpoint"><strong>POST</strong> /agent/execute</span>
+              </div>
+              <p id="description"></p>
+              <form id="run-form">
+                <div id="fields"></div>
+                <div class="row run-row">
+                  <button class="primary" id="run" disabled>
+                    <span data-icon="play"></span><span id="run-label">Run tool</span>
+                  </button>
+                  <span id="review-note"></span>
                 </div>
+              </form>
             </div>
-            <div id="agent-suggestions" class="agent-suggestions"></div>
-            <div class="agent-input-row">
-                <input type="text" id="agent-input" placeholder="Talk to your app... (Ctrl+/)" autocomplete="off">
-                <button id="btn-agent-send" class="btn btn-primary btn-sm">Send</button>
+            <div class="terminal">
+              <div class="row result-head">
+                <h3>Response</h3>
+                <span id="result-status" role="status"></span><span id="duration"></span
+                ><span class="spacer"></span>
+                <button id="copy" class="copy" disabled><span data-icon="copy"></span>Copy</button>
+              </div>
+              <pre id="response" tabindex="0">Waiting for a tool call…</pre>
             </div>
+          </article>
         </div>
-        <!-- Peers Panel -->
-        <div class="agent-panel" id="agent-panel-peers" style="display:none;">
-            <h4>🔗 Connected Peers</h4>
-            <div id="peers-list" class="panel-list"><div class="peers-empty">No peers connected.</div></div>
-            <div class="peer-add-row">
-                <input type="text" id="peer-url-input" placeholder="http://localhost:8001">
-                <button id="btn-add-peer" class="btn btn-primary btn-xs">Connect</button>
-            </div>
+      </section>
+      <section id="peers" hidden>
+        <div class="intro">
+          <h1>Peers</h1>
+          <p>Connect another AAP runtime and decide which tools it can use.</p>
         </div>
-        <!-- Pending Requests Panel -->
-        <div class="agent-panel" id="agent-panel-requests" style="display:none;">
-            <h4>📋 Pending Action Requests</h4>
-            <div id="requests-list" class="panel-list"><div class="peers-empty">No pending requests.</div></div>
+        <div class="panel">
+          <form id="connect-form" class="row inline">
+            <input
+              type="url"
+              id="peer-url"
+              aria-label="Peer URL"
+              placeholder="http://127.0.0.1:8001"
+              required
+            />
+            <button class="primary">Connect</button>
+          </form>
+          <div id="peer-list"></div>
         </div>
-        <!-- Shared Memory Panel -->
-        <div class="agent-panel" id="agent-panel-memory" style="display:none;">
-            <h4>🧠 Shared Memory</h4>
-            <div id="memory-list" class="panel-list"><div class="peers-empty">No shared memories yet.</div></div>
+      </section>
+      <section id="approvals" hidden>
+        <div class="intro">
+          <h1>Approvals</h1>
+          <p>Review the caller, tool and parameters before allowing an action.</p>
         </div>
-        <!-- Discovery Panel -->
-        <div class="agent-panel" id="agent-panel-discovery" style="display:none;">
-            <h4>📡 Network Discovery</h4>
-            <button id="btn-broadcast" class="btn btn-sm btn-ghost" style="margin-bottom:0.5rem;">Broadcast Presence</button>
-            <div id="discovery-list" class="panel-list"><div class="peers-empty">No agents discovered.</div></div>
+        <div class="panel">
+          <div id="queue"></div>
+          <div id="decision" aria-live="polite"></div>
         </div>
-    </div>
-
-    <script src="/static/app.js"></script>
-</body>
+      </section>
+      <section id="memory" hidden>
+        <div class="intro">
+          <h1>Shared memory</h1>
+          <p>Active entries shared by connected peers. Expired entries disappear automatically.</p>
+        </div>
+        <div id="entries" class="panel"></div>
+      </section>
+      <section id="discovery" hidden>
+        <div class="intro">
+          <h1>Discovery</h1>
+          <p>Find other AAP agents on a trusted local network.</p>
+        </div>
+        <div class="panel">
+          <p id="discovery-note">
+            Set <code>AAP_DISCOVERY=1</code> and restart AAP to listen for UDP announcements and
+            broadcast this agent.
+          </p>
+          <button id="broadcast" class="primary" hidden>Broadcast presence</button>
+          <div id="agents"></div>
+        </div>
+      </section>
+      <section id="chat" hidden>
+        <div class="intro">
+          <h1>Agent chat</h1>
+          <p>Ask the configured model to use the agent’s capabilities.</p>
+        </div>
+        <div class="panel">
+          <div id="chat-setup">
+            <h2>Connect a chat provider</h2>
+            <p>
+              Set <code>LLM_PROVIDER</code> to <code>openai</code> or <code>cerebras</code>, then
+              set <code>LLM_MODEL</code> and <code>LLM_API_KEY</code> in the server environment.
+              Restart AAP to enable chat.
+            </p>
+            <a class="primary" href="#tools">Try tools without a key</a>
+          </div>
+          <div id="chat-window" hidden>
+            <div role="log" id="messages"></div>
+            <form id="chat-form" class="row inline">
+              <input
+                id="message"
+                aria-label="Message"
+                placeholder="Ask the agent…"
+                required
+                maxlength="16000"
+              /><button class="primary">Send</button>
+            </form>
+          </div>
+        </div>
+      </section>
+      <footer class="row">
+        <span id="identity">Agent console</span><span class="spacer"></span
+        ><a href="https://github.com/RyanCraighead/aap" target="_blank" rel="noopener"
+          >View source <span data-icon="external"></span
+        ></a>
+      </footer>
+    </main>
+    <div id="notice" role="status" hidden></div>
+  </body>
 </html>

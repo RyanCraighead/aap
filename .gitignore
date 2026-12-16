@@ -1,7 +1,8 @@
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 node_modules/
@@ -10,3 +11,10 @@ dist/
 build/
 .DS_Store
 Thumbs.db
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+aap.sidecar.json
+aap.integration.json
+.aap/sidecar.json

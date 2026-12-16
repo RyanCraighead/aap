@@ -1,4 +1,4 @@
-fastapi>=0.110.0
-uvicorn>=0.27.0
-requests>=2.31.0
-cerebras-cloud-sdk>=1.0.0
+fastapi>=0.168,<1
+pydantic>=2.7,<3
+uvicorn>=0.30,<1
+requests>=2.32,<3
